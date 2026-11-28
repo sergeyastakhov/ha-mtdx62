@@ -231,7 +231,8 @@ The rules this integration follows are shared with every other device integratio
   — one cause per message, and the form keeps what you typed.
 - [`conventions/live-verification`](https://github.com/sergeyastakhov/ha-integration-workspace/blob/main/openspec/specs/conventions/live-verification/spec.md)
   — a release is checked on a running Home Assistant with the real device, following the checklist
-  in [`docs/live-check.md`](docs/live-check.md); the result goes into the release notes.
+  in [`docs/live-check.md`](docs/live-check.md); the reports live in
+  [`docs/live-checks/`](docs/live-checks/).
 
 They are not repeated here on purpose. A rule that holds for every integration changes in that
 repository, not in this one, so this README only describes what is specific to the MTDx62.
