@@ -29,6 +29,8 @@ target-version = "py314"
 
 [tool.ruff.lint]
 select = ["A", "B", "E", "F", "I", "N", "RUF", "SIM", "UP"]
+# The shared check_text.py carries a S603 exemption for the integration that enables bandit.
+external = ["S603"]
 
 [tool.mypy]
 python_version = "3.14"
