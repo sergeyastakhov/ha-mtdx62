@@ -11,6 +11,7 @@ clone installs it once.
 from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -42,8 +43,9 @@ exit 0
 
 def git_path(root: Path, *arguments: str) -> Path:
     """Resolve a path inside the repository, as git sees it."""
-    result = subprocess.run(
-        ["git", "-C", str(root), *arguments],
+    git = shutil.which("git") or "git"
+    result = subprocess.run(  # noqa: S603 - fixed arguments, no user input
+        [git, "-C", str(root), *arguments],
         check=True,
         capture_output=True,
         text=True,

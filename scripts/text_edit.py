@@ -20,7 +20,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -34,6 +34,11 @@ class TextEditError(Exception):
     """The file cannot be edited safely as requested."""
 
 
+def _fail(message: str) -> NoReturn:
+    """Raise a refusal with one message; keeps f-strings out of ``raise``."""
+    raise TextEditError(message)
+
+
 def _digest(data: bytes) -> str:
     """A short hash for the before/after line, so a change can be spotted in a log."""
     return hashlib.sha256(data).hexdigest()[:12]
@@ -45,17 +50,18 @@ def _read(path: Path, *, normalize: bool) -> tuple[str, bytes]:
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as err:
-        raise TextEditError(f"{path}: not valid UTF-8 ({err.reason})") from err
+        message = f"{path}: not valid UTF-8 ({err.reason})"
+        raise TextEditError(message) from err
     if text.startswith("\ufeff"):
         if not normalize:
-            raise TextEditError(f"{path}: starts with a UTF-8 BOM, use --normalize to remove it")
+            _fail(f"{path}: starts with a UTF-8 BOM, use --normalize to remove it")
         text = text.lstrip("\ufeff")
     if "\r\n" in text:
         if not normalize:
-            raise TextEditError(f"{path}: uses CRLF, use --normalize to rewrite it with LF")
+            _fail(f"{path}: uses CRLF, use --normalize to rewrite it with LF")
         text = text.replace("\r\n", "\n")
     if "\ufffd" in text:
-        raise TextEditError(f"{path}: contains U+FFFD, the file is already damaged")
+        _fail(f"{path}: contains U+FFFD, the file is already damaged")
     return text, data
 
 
@@ -63,12 +69,12 @@ def _write(path: Path, text: str) -> None:
     """Write UTF-8 without BOM with LF, replacing the target atomically."""
     data = text.encode("utf-8")
     if b"\r\n" in data:
-        raise TextEditError(f"{path}: the new text still contains CRLF")
+        _fail(f"{path}: the new text still contains CRLF")
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(data)
-        os.replace(temporary, path)
+        Path(temporary).replace(path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
@@ -92,17 +98,17 @@ def _replace_once(text: str, old: str, new: str) -> str:
 def command_replace(arguments: argparse.Namespace) -> int:
     """Replace literal text with an explicit count check."""
     if not arguments.old:
-        raise TextEditError("the old text must not be empty")
+        _fail("the old text must not be empty")
     path = Path(arguments.path)
     text, before = _read(path, normalize=arguments.normalize)
     count = text.count(arguments.old)
     if arguments.expect is not None:
         if count != arguments.expect:
-            raise TextEditError(f"{path}: expected {arguments.expect} matches, found {count}")
+            _fail(f"{path}: expected {arguments.expect} matches, found {count}")
     elif not arguments.all and count != 1:
-        raise TextEditError(f"{path}: found {count} matches, pass --all or --expect")
+        _fail(f"{path}: found {count} matches, pass --all or --expect")
     if count == 0:
-        raise TextEditError(f"{path}: no matches")
+        _fail(f"{path}: no matches")
     new_text = (
         text.replace(arguments.old, arguments.new)
         if arguments.all or arguments.expect is not None
@@ -122,7 +128,7 @@ def command_toggle_tasks(arguments: argparse.Namespace) -> int:
     source, target = (TASK_TODO, TASK_DONE) if arguments.to == "done" else (TASK_DONE, TASK_TODO)
     count = sum(1 for line in text.splitlines() if line.startswith(source))
     if count == 0:
-        raise TextEditError(f"{path}: no {source!r} lines")
+        _fail(f"{path}: no {source!r} lines")
     new_text = "\n".join(
         target + line[len(source) :] if line.startswith(source) else line
         for line in text.splitlines()
@@ -177,18 +183,20 @@ def command_verify(arguments: argparse.Namespace) -> int:
 def command_recover(arguments: argparse.Namespace) -> int:
     """Undo the cp1251 round trip that turns UTF-8 bytes into mojibake."""
     if arguments.source != "cp1251":
-        raise TextEditError(f"{arguments.source}: unsupported source encoding")
+        _fail(f"{arguments.source}: unsupported source encoding")
     path = Path(arguments.path)
     data = path.read_bytes()
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as err:
-        raise TextEditError(f"{path}: not valid UTF-8 ({err.reason})") from err
+        message = f"{path}: not valid UTF-8 ({err.reason})"
+        raise TextEditError(message) from err
     text = text.removeprefix("\ufeff")
     try:
         recovered = text.encode("cp1251").decode("utf-8")
     except (UnicodeEncodeError, UnicodeDecodeError) as err:
-        raise TextEditError(f"{path}: not a cp1251 round trip ({err})") from err
+        message = f"{path}: not a cp1251 round trip ({err})"
+        raise TextEditError(message) from err
     if arguments.write:
         _write(path, recovered)
     _report(path, data, recovered, write=arguments.write)

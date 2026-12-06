@@ -57,7 +57,7 @@ GIT = shutil.which("git") or "git"
 
 def index_contents(root: Path) -> list[tuple[Path, bytes]]:
     """The content git would store, read from the index instead of the working copy."""
-    listed = subprocess.run(
+    listed = subprocess.run(  # noqa: S603 - fixed arguments, no user input
         [GIT, "-C", str(root), "ls-files"],
         check=True,
         capture_output=True,
@@ -65,7 +65,7 @@ def index_contents(root: Path) -> list[tuple[Path, bytes]]:
     )
     contents: list[tuple[Path, bytes]] = []
     for name in listed.stdout.splitlines():
-        stored = subprocess.run(
+        stored = subprocess.run(  # noqa: S603 - fixed arguments, no user input
             [GIT, "-C", str(root), "show", f":{name}"],
             check=False,
             capture_output=True,
@@ -85,7 +85,7 @@ def walk_files(root: Path) -> Iterator[tuple[Path, bytes]]:
 
 def working_tree_contents(root: Path) -> list[tuple[Path, bytes]]:
     """Tracked files as they are on disk, including edits not staged yet."""
-    listed = subprocess.run(
+    listed = subprocess.run(  # noqa: S603 - fixed arguments, no user input
         [GIT, "-C", str(root), "ls-files"],
         check=True,
         capture_output=True,
