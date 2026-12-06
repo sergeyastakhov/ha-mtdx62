@@ -48,15 +48,11 @@ def _read(path: Path, *, normalize: bool) -> tuple[str, bytes]:
         raise TextEditError(f"{path}: not valid UTF-8 ({err.reason})") from err
     if text.startswith("\ufeff"):
         if not normalize:
-            raise TextEditError(
-                f"{path}: starts with a UTF-8 BOM, use --normalize to remove it"
-            )
+            raise TextEditError(f"{path}: starts with a UTF-8 BOM, use --normalize to remove it")
         text = text.lstrip("\ufeff")
     if "\r\n" in text:
         if not normalize:
-            raise TextEditError(
-                f"{path}: uses CRLF, use --normalize to rewrite it with LF"
-            )
+            raise TextEditError(f"{path}: uses CRLF, use --normalize to rewrite it with LF")
         text = text.replace("\r\n", "\n")
     if "\ufffd" in text:
         raise TextEditError(f"{path}: contains U+FFFD, the file is already damaged")
@@ -68,9 +64,7 @@ def _write(path: Path, text: str) -> None:
     data = text.encode("utf-8")
     if b"\r\n" in data:
         raise TextEditError(f"{path}: the new text still contains CRLF")
-    handle, temporary = tempfile.mkstemp(
-        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
-    )
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(data)
@@ -104,9 +98,7 @@ def command_replace(arguments: argparse.Namespace) -> int:
     count = text.count(arguments.old)
     if arguments.expect is not None:
         if count != arguments.expect:
-            raise TextEditError(
-                f"{path}: expected {arguments.expect} matches, found {count}"
-            )
+            raise TextEditError(f"{path}: expected {arguments.expect} matches, found {count}")
     elif not arguments.all and count != 1:
         raise TextEditError(f"{path}: found {count} matches, pass --all or --expect")
     if count == 0:
@@ -127,9 +119,7 @@ def command_toggle_tasks(arguments: argparse.Namespace) -> int:
     """Mark or unmark OpenSpec checklist items without touching the rest of the file."""
     path = Path(arguments.path)
     text, before = _read(path, normalize=arguments.normalize)
-    source, target = (
-        (TASK_TODO, TASK_DONE) if arguments.to == "done" else (TASK_DONE, TASK_TODO)
-    )
+    source, target = (TASK_TODO, TASK_DONE) if arguments.to == "done" else (TASK_DONE, TASK_TODO)
     count = sum(1 for line in text.splitlines() if line.startswith(source))
     if count == 0:
         raise TextEditError(f"{path}: no {source!r} lines")
@@ -215,9 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
     replace.add_argument("old")
     replace.add_argument("new")
     replace.add_argument("--all", action="store_true", help="replace every match")
-    replace.add_argument(
-        "--expect", type=int, default=None, help="require this many matches"
-    )
+    replace.add_argument("--expect", type=int, default=None, help="require this many matches")
     replace.add_argument("--write", action="store_true")
     replace.add_argument("--normalize", action="store_true")
     replace.set_defaults(handler=command_replace)
@@ -233,9 +221,7 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("paths", nargs="+")
     verify.set_defaults(handler=command_verify)
 
-    normalize = commands.add_parser(
-        "normalize", help="rewrite BOM/CRLF as UTF-8 with LF"
-    )
+    normalize = commands.add_parser("normalize", help="rewrite BOM/CRLF as UTF-8 with LF")
     normalize.add_argument("paths", nargs="+")
     normalize.add_argument("--write", action="store_true")
     normalize.set_defaults(handler=command_normalize)
