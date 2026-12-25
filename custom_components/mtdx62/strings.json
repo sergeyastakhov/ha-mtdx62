@@ -67,6 +67,7 @@
     },
     "error": {
       "cannot_connect": "Could not reach the sensor. Check the connection settings and its address on the bus.",
+      "device_rejected_check": "The sensor at {link} answered, but refused the verification read of register {register}. Check the selected model, the address on the bus and the link settings.",
       "port_used_by_yaml_hub": "The port {link} is held by the modbus setup in configuration.yaml (hub \"{hub}\"). That setup keeps the port to itself, so this sensor cannot share it: remove it from the YAML entry, or use a different port here.",
       "port_held_elsewhere": "This port is already open as {held}. Home Assistant tells apart the paths it is given, so the same device under two names looks like two ports. Use {held} here, or in the existing Modbus entry instead of {link}.",
       "port_missing": "Serial device {link} is not there. Pick the port the sensor is wired to: the list shows the serial ports the system has right now.",

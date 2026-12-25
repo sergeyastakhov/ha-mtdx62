@@ -12,11 +12,16 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant import config_entries
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
-from modbus_connection import ModbusConnectionError, ModbusTimeoutError
+from modbus_connection import (
+    ModbusConnectionError,
+    ModbusExceptionError,
+    ModbusTimeoutError,
+    ReadBlock,
+)
 from modbus_connection.mock import MockModbusUnit
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -144,7 +149,7 @@ async def test_stop_bits_are_accepted_in_either_form(
 async def test_unreachable_sensor_shows_an_error(
     hass: HomeAssistant, tcp_form: dict[str, Any]
 ) -> None:
-    """A silent sensor keeps the form open with an error, and creates nothing."""
+    """mtdx62-connection «Молчание»: a silent sensor is not reported as a refusal."""
     with patch(VALIDATE, new_callable=AsyncMock, side_effect=ModbusTimeoutError()):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -156,6 +161,47 @@ async def test_unreachable_sensor_shows_an_error(
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "cannot_connect"}
+    assert result["description_placeholders"] == {"link": "192.168.1.50:502"}
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
+@pytest.mark.parametrize(
+    ("error", "register"),
+    [
+        pytest.param(
+            ModbusExceptionError(
+                2,
+                "illegal data address",
+                block=ReadBlock(space="input", address=0x0020, count=1),
+            ),
+            "0x0020",
+            id="block-address",
+        ),
+        pytest.param(ModbusExceptionError(2, "illegal data address"), "unknown", id="no-block"),
+    ],
+)
+async def test_a_refused_check_names_the_register(
+    hass: HomeAssistant,
+    tcp_form: dict[str, Any],
+    error: Exception,
+    register: str,
+) -> None:
+    """mtdx62-connection «Отказ проверки называется отказом»: a refusal names its register."""
+    with patch(VALIDATE, new_callable=AsyncMock, side_effect=error):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"next_step_id": "tcp"}
+        )
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], tcp_form)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "device_rejected_check"}
+    assert result["description_placeholders"] == {
+        "link": "192.168.1.50:502",
+        "register": register,
+    }
     assert not hass.config_entries.async_entries(DOMAIN)
 
 
@@ -202,6 +248,99 @@ async def test_a_failed_check_keeps_what_the_user_typed(
     }
     assert suggested[CONF_UNIT_ID] == 9
     assert suggested[CONF_HOST] == submitted[CONF_HOST]
+
+
+async def test_retry_after_a_refusal_replaces_the_stale_flow(
+    hass: HomeAssistant, tcp_form: dict[str, Any]
+) -> None:
+    """mtdx62-connection «Повтор после отказа»: a retry creates the entry, not a busy flow."""
+    with patch(
+        VALIDATE,
+        new_callable=AsyncMock,
+        side_effect=[ModbusExceptionError(2, "illegal data address"), None],
+    ):
+        first = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        first = await hass.config_entries.flow.async_configure(
+            first["flow_id"], {"next_step_id": "tcp"}
+        )
+        first = await hass.config_entries.flow.async_configure(first["flow_id"], tcp_form)
+        assert first["type"] is FlowResultType.FORM
+        assert first["errors"] == {"base": "device_rejected_check"}
+
+        retry = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        retry = await hass.config_entries.flow.async_configure(
+            retry["flow_id"], {"next_step_id": "tcp"}
+        )
+        retry = await hass.config_entries.flow.async_configure(retry["flow_id"], tcp_form)
+
+    assert retry["type"] is FlowResultType.CREATE_ENTRY
+    assert retry["result"].unique_id == "tcp:192.168.1.50:502#1"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+    progress = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert first["flow_id"] not in {flow["flow_id"] for flow in progress}
+
+
+async def test_a_flow_for_another_link_is_not_aborted(
+    hass: HomeAssistant, tcp_form: dict[str, Any]
+) -> None:
+    """mtdx62-connection «Другое устройство»: another port's flow stays in progress."""
+    with patch(
+        VALIDATE,
+        new_callable=AsyncMock,
+        side_effect=[ModbusExceptionError(2, "illegal data address"), None],
+    ):
+        first = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        first = await hass.config_entries.flow.async_configure(
+            first["flow_id"], {"next_step_id": "tcp"}
+        )
+        first = await hass.config_entries.flow.async_configure(
+            first["flow_id"], {**tcp_form, CONF_PORT: 503}
+        )
+        assert first["type"] is FlowResultType.FORM
+
+        second = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        second = await hass.config_entries.flow.async_configure(
+            second["flow_id"], {"next_step_id": "tcp"}
+        )
+        second = await hass.config_entries.flow.async_configure(second["flow_id"], tcp_form)
+
+    assert second["type"] is FlowResultType.CREATE_ENTRY
+    progress = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert first["flow_id"] in {flow["flow_id"] for flow in progress}
+
+
+async def test_a_reconfigure_flow_is_not_aborted_by_an_add(
+    hass: HomeAssistant,
+    validating: AsyncMock,
+    mock_entry: MockConfigEntry,
+    tcp_form: dict[str, Any],
+) -> None:
+    """mtdx62-connection «Устаревший поток не блокирует повтор»: reconfigure is left alone."""
+    mock_entry.add_to_hass(hass)
+    reconfigure = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_RECONFIGURE, "entry_id": mock_entry.entry_id},
+    )
+    assert reconfigure["type"] is FlowResultType.FORM
+
+    user = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    user = await hass.config_entries.flow.async_configure(user["flow_id"], {"next_step_id": "tcp"})
+    user = await hass.config_entries.flow.async_configure(user["flow_id"], tcp_form)
+
+    assert user["type"] is FlowResultType.ABORT
+    assert user["reason"] == "already_configured"
+    progress = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert reconfigure["flow_id"] in {flow["flow_id"] for flow in progress}
 
 
 async def test_a_port_that_cannot_be_opened_says_so(

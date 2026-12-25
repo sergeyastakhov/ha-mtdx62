@@ -9,6 +9,7 @@ from typing import Any
 import probatio
 from homeassistant.components.modbus import async_get_temporary_unit
 from homeassistant.config_entries import (
+    SOURCE_USER,
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
@@ -28,7 +29,7 @@ from homeassistant.helpers.selector import (
     SerialPortSelector,
     TextSelector,
 )
-from modbus_connection import ModbusConnectionError, ModbusError
+from modbus_connection import ModbusConnectionError, ModbusError, ModbusExceptionError
 from mtdx62_modbus_library import Mtdx62Device
 from probatio import Schema
 
@@ -174,9 +175,11 @@ class Mtdx62ConfigFlow(ConfigFlow, domain=DOMAIN):
         data: dict[str, Any] | None = None
         if user_input is not None:
             data = {CONF_TYPE: connection_type, **user_input}
+            unique_id = create_unique_id(data)
+            self._abort_stale_flows(unique_id)
+            await self.async_set_unique_id(unique_id)
             errors, placeholders = await self._async_check(data)
             if not errors:
-                await self.async_set_unique_id(create_unique_id(data))
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(title=create_title(data), data=data)
         return self.async_show_form(
@@ -185,6 +188,23 @@ class Mtdx62ConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
             description_placeholders=placeholders or None,
         )
+
+    def _abort_stale_flows(self, unique_id: str) -> None:
+        """Drop an unfinished flow for the same device left in the manager.
+
+        A flow survives a browser reload. When the retry submits the same link,
+        ``async_set_unique_id`` would find that flow and abort the new one with
+        ``already_in_progress``, leaving no way to continue without a restart.
+        """
+        for progress in self.hass.config_entries.flow.async_progress_by_handler(
+            self.handler, include_uninitialized=True
+        ):
+            if progress["flow_id"] == self.flow_id:
+                continue
+            if progress["context"].get("source") != SOURCE_USER:
+                continue
+            if progress["context"].get("unique_id") == unique_id:
+                self.hass.config_entries.flow.async_abort(progress["flow_id"])
 
     def _form(self, connection_type: str, user_input: dict[str, Any] | None) -> Schema:
         """The form, prefilled with what the user just typed when a check failed.
@@ -226,6 +246,10 @@ class Mtdx62ConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
                 return {"base": "port_missing"}, placeholders
             return {"base": "cannot_open_link"}, placeholders
+        except ModbusExceptionError as err:
+            _LOGGER.debug("the device at %s refused the check: %s", create_unique_id(data), err)
+            register = "unknown" if err.block is None else f"0x{err.block.address:04X}"
+            return {"base": "device_rejected_check"}, {**placeholders, "register": register}
         except ModbusError as err:
             _LOGGER.debug("no answer from %s: %s", create_unique_id(data), err)
             return {"base": "cannot_connect"}, placeholders
