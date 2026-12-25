@@ -1,3 +1,5 @@
+[English](README.md) | [Русский](README.ru.md)
+
 # MTDx62 Presence Sensor
 
 Home Assistant integration for the **MTD062-MB** (5.8 GHz) and **MTD262-MB** (24 GHz) human
